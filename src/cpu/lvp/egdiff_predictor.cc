@@ -179,7 +179,8 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
             // but its deferred publication is still in flight.  The value is
             // valid to use as a base (and matches the behaviour before the
             // deferred publish was split into a separate stage).
-            if (base.avail || base.vp || base.pending) {
+            if (base.avail || base.vp ||
+                (base.pending && !base.normal_pending)) {
                 haveBase = true;
                 baseVal = base.value;
                 res.baseVal = base.value;
@@ -206,7 +207,8 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
         if (haveBase) {
             const uint64_t predVal = baseVal + e.diff;
             q.value = predVal;
-            q.vp = true;
+            q.vp = false;
+            q.normal_pending = true;
             res.valid = true;
             res.value = predVal;
         }
@@ -257,6 +259,7 @@ EgDiffPredictor::completeLoad(uint64_t seqNum, RegVal actualVal)
         // value without verifying (and drop the pending marker so a late
         // publish cannot resurrect it).
         q.pending = false;
+        q.normal_pending = false;
         q.value = actualVal;
         q.avail = true;
     }
@@ -320,8 +323,9 @@ EgDiffPredictor::publishDeferred(uint64_t seqNum)
     // Only a prediction that (a) still exists, (b) has not already completed,
     // and (c) is still pending may become visible.  If the load completed
     // first it already recorded its actual value and must not be overwritten.
-    if (it->pending && !it->avail && !it->vp) {
+    if ((it->pending || it->normal_pending) && !it->avail && !it->vp) {
         it->pending = false;
+        it->normal_pending = false;
         it->vp = true;
     }
 }

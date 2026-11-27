@@ -520,10 +520,10 @@ IEW::lvpPublish(const DynInstPtr &inst, RegVal value, ThreadID tid, bool wake,
         return;
     }
 
-    // A deferred prediction becomes valid exactly when it becomes visible.
+    // A prediction becomes valid exactly when it becomes visible.
     // Doing this here (rather than when the base completed) guarantees that
     // verification can never observe a prediction that was never delivered.
-    if (deferred && cpu->lvp)
+    if (cpu->lvp)
         cpu->lvp->publishDeferred(inst->seqNum);
 
     if (inst->numDestRegs() > 0) {
@@ -559,7 +559,7 @@ IEW::lvpSchedule(const DynInstPtr &inst, RegVal value, ThreadID tid,
         // Legacy immediate path (used by all existing gates).  Do not apply
         // the isInROB() filter here: dispatch has not necessarily installed
         // the ROB entry yet.
-        if (deferred && cpu->lvp)
+        if (cpu->lvp)
             cpu->lvp->publishDeferred(inst->seqNum);
 
         if (inst->numDestRegs() > 0) {

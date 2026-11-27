@@ -60,7 +60,8 @@ struct EgDiffSpecEntry
     uint8_t distance = 0;   // 5-bit distance used for this prediction
     uint64_t diff = 0;      // 64-bit diff used for this prediction
     bool vp = false;        // a valid prediction has been written
-    bool pending = false;   // predicted value not yet published to the PRF
+    bool pending = false;   // deferred prediction waiting for publish
+    bool normal_pending = false; // normal prediction waiting for +latency publish
     bool snapshot = false;  // distance/diff captured at dispatch (tag match)
     bool misp = false;      // verification detected a mismatch
     bool avail = false;     // the actual load has completed in the LQ
