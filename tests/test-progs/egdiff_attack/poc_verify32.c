@@ -304,6 +304,9 @@ measure_nibble(int dist, int shift, int *votes_out, int *arch_ok_out)
     for (int k = 0; k < 16; k++) score[k] = 0;
 
     for (int attempt = 0; attempt < REPS; attempt++) {
+#if VARY_GUESS
+        fill_guess(attempt + 1);
+#endif
         g_arch_bad = 0;
         bare_attempt(dist, shift);
         if (g_arch_bad) arch_ok = 0;

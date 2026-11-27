@@ -201,6 +201,13 @@ grep -aq "loadValuePredictor\.egdiffPredictions \+[1-9]" "$WORK/on/stats.txt" \
 grep -aq "loadValuePredictor\.numPredictionIncorrect \+[1-9]" "$WORK/on/stats.txt" \
     && ok "egdiff/on: the measured loads mispredicted (squash path exercised)" \
     || bad "egdiff/on: no incorrect predictions"
+if [ "$NVQ_BASE" = "0" ]; then
+    ON_NVQ=$(grep -E "loadValuePredictor\.egdiffNVQBases " "$WORK/on/stats.txt" \
+             | awk '{print $2}')
+    [ "${ON_NVQ:-x}" = "0" ] \
+        && ok "egdiff/on: egdiffNVQBases == 0 (strict SpecGVQ)" \
+        || bad "egdiff/on: egdiffNVQBases=${ON_NVQ:-missing}, want 0"
+fi
 
 echo "== case 2: EgDiff off (negative control) =="
 run_case off egdiff 0
