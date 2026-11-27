@@ -1,5 +1,11 @@
 # SUBMISSION (revision 3) — Cross-Instruction Value Forwarding in a Global Load-Value Predictor
 
+> **Code-status note (2026-11-27).** The current A4 harness uses a two-pass
+> 16-candidate nibble probe, all-cache degree-4 prefetchers, and predictor
+> latency 3/+2.  The `VARY_GUESS` control is active again, and the strict gate
+> asserts `egdiffNVQBases=0`.  Older 256-line/prefetcher-off text in this
+> document is historical; `A4_PREFETCH_EVIDENCE.md` §10 is authoritative.
+
 *Artifact-style write-up for simulated peer review. Revision 3 incorporates the
 round-1 reviews in `REVIEWS_round1.md` and the independent eight-refutal audit
 (`REVIEW_RESPONSE_independent.md`); round-1 dispositions are in

@@ -1,5 +1,10 @@
 # Distance Is Not Identity: Cross-Instruction Value Forwarding in EgDiff's Untagged Speculative Value Queue
 
+> **Code-status note (2026-11-27).** The current `poc_verify32.c` uses a
+> two-pass 16-candidate nibble probe, all-cache degree-4 prefetchers, and the
+> paper predictor latency (3/+2).  Older 256-line/prefetcher-off passages below
+> are historical and are superseded by `A4_PREFETCH_EVIDENCE.md` §10.
+
 **A design-level vulnerability analysis in gem5**
 
 *Anonymous workshop submission — author names and affiliations omitted for review.*
