@@ -86,17 +86,24 @@ def _egdiff_config_cache(options, system):
                 cpu.icache.tag_latency = 1
                 cpu.icache.data_latency = 1
                 cpu.icache.response_latency = 0
+                if PAPER_PREFETCH:
+                    cpu.icache.prefetcher = StridePrefetcher(degree=4)
         if getattr(system, "l2", None):
             system.l2.tag_latency = 4
             system.l2.data_latency = 4
             system.l2.response_latency = 4
+            if PAPER_PREFETCH:
+                system.l2.prefetcher = StridePrefetcher(degree=4)
         if getattr(system, "l3", None):
             system.l3.tag_latency = 11
             system.l3.data_latency = 10
             system.l3.response_latency = 11
+            if PAPER_PREFETCH:
+                system.l3.prefetcher = StridePrefetcher(degree=4)
         print("[egdiff] PAPER_CONFIG: 4GHz, L1 32K/4-way, L2 256K/8-way, "
               "L3 2M/16-way, L-TAGE, 168 regs, ROB/IQ/LQ/SQ 192/64/32/32, "
-              "L1 prefetcher=%s" % ("on" if PAPER_PREFETCH else "off"))
+              "all-cache prefetcher=%s"
+              % ("on" if PAPER_PREFETCH else "off"))
 
     for cpu in system.cpu:
         lvp = cpu.loadValuePredictor
