@@ -37,6 +37,10 @@ BIN="$D/poc_verify32"
 # The paper's prediction text uses the speculative queue.  The A4 gate is
 # strict by default (no NVQ base); set EGDIFF_NVQ_BASE=1 for the extension.
 NVQ_BASE="${EGDIFF_NVQ_BASE:-0}"
+# A4 uses the paper's predictor latency by default.  It can still be
+# overridden for sensitivity runs.
+LATENCY="${EGDIFF_LATENCY:-3}"
+DEFERRED_LATENCY="${EGDIFF_DEFERRED_LATENCY:-2}"
 L2FLAG=""
 [ "${EGDIFF_PAPER_CONFIG:-0}" != "0" ] && L2FLAG="--l2cache"
 
@@ -158,6 +162,7 @@ run_case() { # run_case <tag> <type> <enabled>
     local out="$WORK/$tag"
     rm -rf "$out"; mkdir -p "$out"
     EGDIFF_TYPE="$type" EGDIFF_ON="$on" EGDIFF_NVQ_BASE="$NVQ_BASE" \
+    EGDIFF_LATENCY="$LATENCY" EGDIFF_DEFERRED_LATENCY="$DEFERRED_LATENCY" \
     timeout 1800 "$GEM5" -d "$out" \
         configs/example/egdiff.py --cpu-type=O3CPU --caches $L2FLAG \
         --cmd="$PWD/$BIN" --options="attack $SPEC" > "$out/stdout" 2>&1 || true
