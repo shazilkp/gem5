@@ -41,3 +41,5 @@ typings
 
 # Local paper drafts (LaTeX source, PDF, class file)
 experiment/egdiff_eval/paper/
+# Local presentation files
+experiment/egdiff_eval/presentation/

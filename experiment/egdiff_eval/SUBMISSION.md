@@ -228,19 +228,16 @@ Mode 2 remains a crafted-victim conformance experiment, not a real-target attack
 **Real targets.** SipHash-2-4 (`d = 5, 6`) **on the empty-message path only**:
 with a non-empty message the key loads are followed by hundreds of state/message
 loads, so `d > 32`. Monocypher `crypto_verify32` (`d = 7…14`) recovers only
-`key[24..31]` (the last 8-byte word); the preceding word is at ≈15–22, the next
-at ≈23–30, and the first at ≈31–38, so two more words are in-window in principle
-but were not demonstrated. In both, the target TU owns the key and the attacker
-TU never names it. The A4 harness can warm the key line with
-`target_verify32_selfcheck()` and two `target_verify32(guess)` calls; in that
-case the common path is base-available (NVQ), not the deferred path. A
-`COLD_KEY=1` variant removes those calls, and a `VARY_GUESS=1` variant changes
-the guess on every attempt. **Both cold and variable-input variants still
-recover 8/8** in this model, and cold SipHash still recovers 16/16
-(`RESULTS_target_controls.md`). A4 is therefore **paper-faithful SpecGVQ** with the NVQ-base extension off;
-SipHash is an **NVQ-extension** result because strict SpecGVQ fails 0/16. The
-warm-up is
-disclosed but not required in these runs.
+`key[24..31]` (the last 8-byte word); `key[16..23]` is at `d = 23…30` but is not
+recovered by the current timing/queue path, and `key[0..15]` is outside the
+window. In both, the target TU owns the key and the attacker TU never names it.
+The current A4 harness uses a two-pass 16-candidate nibble probe and an
+L3-resident `blocker_buf[0]` before the victim call to keep the key load in
+SpecGVQ through marker dispatch. It runs with all-cache degree-4 prefetchers and
+the paper's +3/+2 predictor latency. A `COLD_KEY=1` variant and a restored
+`VARY_GUESS=1` variant both recover 8/8 in this model. A4 is therefore
+**paper-faithful SpecGVQ** with the NVQ-base extension off; SipHash is an
+**NVQ-extension** result because strict SpecGVQ fails 0/16.
 
 **Distance map.** `d` is a property of the compiled binary (compiler, flags,
 library version), not of the source function. The SipHash constants must be
@@ -419,7 +416,9 @@ register-level forwarding would remain.
 1. **Predictor latency/IPC.** The paper's **normal +3** and **deferred +2**
    latencies are modelled through a pending-publish stage: a `DynInst` pending
    flag keeps the IQ destination not-ready, the publish is serviced from
-   `IEW::tick`, and commit/squash cancel outstanding publishes. The matrix
+   `IEW::tick`, and commit/squash cancel outstanding publishes. The A4 gate now
+   defaults to +3/+2 and passes 37/37. The Mode 1 latency matrix remains a
+   sensitivity check, not an IPC claim.
    `0/0`, `3/0`, `0/2`, `3/2` and `5/2` all recover 8/8 with no corruption; the
    trace shows +3/+2. PRF port pressure and write elision remain unmodelled.
    A probe-issue delay proxy (3/5 instructions) is retained as an independent
