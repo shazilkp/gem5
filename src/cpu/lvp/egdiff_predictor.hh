@@ -49,7 +49,7 @@ struct EgDiffTableEntry
     uint8_t ctr = 0;       // 3-bit FPC (0..7)
     uint64_t diff = 0;     // 64-bit modular stride
     uint8_t distance = 32; // 5-bit relative load distance (1..32)
-    uint16_t producer = 0; // compact hash of expected base-load PC
+    uint32_t producer = 0; // compact hash of expected base-load PC
     bool producerValid = false; // candidate identity has been observed
     bool producerTrusted = false; // candidate confirmed at MAXCONF
 };
@@ -59,7 +59,7 @@ struct EgDiffSpecEntry
 {
     uint64_t seqNum = 0;    // ROB / LSQ sequence number
     Addr pc = 0;            // PC of the load
-    uint16_t producer = 0;  // compact hash of this load's PC
+    uint32_t producer = 0;  // compact hash of this load's PC
     bool producerValid = false;
     uint64_t value = 0;     // 64-bit value (prediction or actual)
     uint8_t distance = 0;   // 5-bit distance used for this prediction
@@ -67,7 +67,7 @@ struct EgDiffSpecEntry
     bool vp = false;        // a valid prediction has been written
     bool pending = false;   // predicted value not yet published to the PRF
     bool snapshot = false;  // distance/diff captured at dispatch (tag match)
-    uint16_t expectedProducer = 0;
+    uint32_t expectedProducer = 0;
     bool expectedProducerValid = false;
     bool expectedProducerTrusted = false;
     bool misp = false;      // verification detected a mismatch
@@ -107,7 +107,7 @@ struct EgDiffPredictResult
     uint8_t distance = 0;
     uint64_t baseVal = 0;     // value of the slot used as the base
     Addr basePc = 0;          // PC of that slot (0 when it came from the NVQ)
-    uint16_t baseProducerHash = 0;
+    uint32_t baseProducerHash = 0;
 };
 
 /** Result of a load-completion / verification event. */
@@ -158,13 +158,16 @@ class EgDiffPredictor
         return ((pc >> 1) ^ (pc >> 17) ^ (pc >> 29)) & 0x3FFFu;
     }
 
-    /** Compact producer identity; collisions remain possible by design. */
-    static uint16_t producerHash(Addr pc)
+    /** Folded 32-bit producer identity; collisions remain possible. */
+    static uint32_t producerHash(Addr pc)
     {
-        uint64_t x = pc >> 1;
-        x ^= x >> 16;
-        x ^= x >> 32;
-        return static_cast<uint16_t>(x);
+        uint64_t x = pc;
+        x ^= x >> 30;
+        x *= 0xbf58476d1ce4e5b9ULL;
+        x ^= x >> 27;
+        x *= 0x94d049bb133111ebULL;
+        x ^= x >> 31;
+        return static_cast<uint32_t>(x ^ (x >> 32));
     }
 
     // ---- Layer 1: commit-stage engine --------------------------------
@@ -180,7 +183,7 @@ class EgDiffPredictor
         return table[indexHash(pc)];
     }
     const std::array<uint64_t, ORDER_N> &getNVQ() const { return nvq; }
-    const std::array<uint16_t, ORDER_N> &getNVQProducers() const
+    const std::array<uint32_t, ORDER_N> &getNVQProducers() const
     { return nvqProducers; }
 
     // ---- Layer 2: speculative queue / prediction ---------------------
@@ -244,7 +247,7 @@ class EgDiffPredictor
 
     std::vector<EgDiffTableEntry> table;
     std::array<uint64_t, ORDER_N> nvq{};
-    std::array<uint16_t, ORDER_N> nvqProducers{};
+    std::array<uint32_t, ORDER_N> nvqProducers{};
     std::array<bool, ORDER_N> nvqProducerValid{};
     std::deque<EgDiffSpecEntry> specGVQ;
 

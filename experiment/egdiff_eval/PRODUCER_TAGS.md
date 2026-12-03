@@ -2,7 +2,7 @@
 
 ## Design
 
-Each SpecGVQ entry and NVQ slot carries a 16-bit folded hash of the producing
+Each SpecGVQ entry and NVQ slot carries a 32-bit mixed/folded hash of the producing
 load PC plus a validity bit. The Prediction Table stores the candidate producer
 for its current `(distance, diff)` and a separate trusted bit. On allocation or
 every distance poll, the candidate is copied from the NVQ slot used to compute
@@ -32,13 +32,19 @@ by enabling the full EgDiff trace over the attack loops.
 | Check | Result |
 |---|---|
 | Layer 1 polling/training | 19/19 pass; trust acquired at confidence 7, cleared on distance poll |
+| Layer 2 queue/squash | 10/10 pass; architectural checksum exact and no predictions during the existing misprediction blackout |
 | Layer 3 legitimate correlations | 15/15 pass; same-producer deferred d=2 and immediate d=22 accepted; checksum exact; 0 mispredictions |
 | Vector 1 baseline | `MATCH`, recovered `1122334455667788` |
 | Vector 1 defense | `NO-MATCH`, recovered `0000000000000000`; 2,499 producer rejects; trace shows immediate substituted-base hash differs from expected hash |
 | Vector 2 baseline | `MATCH`, recovered `1122334455667788`, `arch=OK` |
 | Vector 2 defense | `NO-MATCH`, recovered `0000000000000000`, `arch=OK`; 1,093 producer rejects; trace shows NVQ base hash differs from expected hash |
 
-Vector 1's defended trace includes lines of the form `reject immediate producer ... hash=0x86f6 expected=0x834b/1`. Vector 2 includes `reject NVQ producer hash=0x8365 expected=0x835d/1`. Thus these failures are due to identity rejection at the base, not a changed secret, architectural fault, or disabled predictor. Layer 3 confirms legitimate same-producer use remains available.
+Vector 1's defended trace includes `reject immediate producer ... hash=0x896dbc38 expected=0x18e3490b/1`. Vector 2 includes `reject NVQ producer hash=0x22b8a08d expected=0xd98c87c2/1`. Thus these failures are due to identity rejection at the base, not a changed secret, architectural fault, or disabled predictor. Layer 3 confirms legitimate same-producer use remains available.
+
+Additional checks after widening the hash:
+
+- Producer A-to-B retraining stress: target PC `0x1068e` first trusted A (`0x50024521`). With B (`0xfb5700a1`) substituted while unresolved, dispatch rejected it (`base_ready=0`) before creating a deferred binding. Commit polling reset trust at sequence 512,771; B was trusted at distance 2 by sequence 515,495, about 2,724 dynamic instructions later. This verifies the deferred-rejection case and shows that repeated controlled training can replace the trusted identity quickly.
+- Collision scan of the static retraining-test binary: 18,142 load PCs, 18,141 distinct 32-bit hashes, one alias group. A deterministic search also found a deliberate distinct-PC collision. The 32-bit hash greatly reduces accidental aliasing in this binary compared with the original 16-bit version (which had 1,272 alias groups), but is not collision-proof.
 
 The model-only Python experiments in `experiment/egdiff_eval/egdiff_sim.py`
 and the QEMU single-step tools measure value/distance behavior; they do not
@@ -55,15 +61,18 @@ have accumulated. The attacks also exercise repeated capture/replay training
 and still fail at prediction time because their substituted base has a
 different producer.
 
-This is not a cryptographic trust anchor. If an attacker can repeatedly
-control the target load's training history, they may steer EgDiff's existing
-distance/diff learning and eventually establish a different producer as the
-candidate before it reaches confidence 7. The current policy raises that bar
-and couples identity to stable distance/difference training; it does not
-authenticate benign training. Further threat-model work is needed to prevent
-deliberate long-term training poisoning. The 16-bit folded PC hash can collide,
-so matching hashes do not prove full-PC identity and the defense cannot rule
-out collisions or deliberate collision construction.
+This is not a cryptographic trust anchor. The A-to-B stress test demonstrates
+that repeated controlled execution can replace the trusted producer within
+about 2,724 dynamic instructions after the first producer mismatch. The current
+policy clears trust on a poll and waits for EgDiff confidence to reach 7, but
+that is insufficient against controlled retraining. The producer check blocks
+substitution only relative to the currently trained identity; it does not
+provide a durable defense against training poisoning. A trusted training
+source or a policy that refuses producer changes is needed for that stronger
+claim, with a likely coverage or availability tradeoff. The 32-bit mixed/folded PC hash
+reduces accidental aliases, but it is non-cryptographic and can collide;
+matching hashes do not prove full-PC identity, and an attacker who can choose
+PCs can search for collisions.
 
 ## SPEC and performance evaluation status
 

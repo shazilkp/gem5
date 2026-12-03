@@ -64,7 +64,7 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
 
         const uint8_t d = haveSnapshot ? qit->distance : e.distance;
         const uint64_t delta_p = haveSnapshot ? qit->diff : e.diff;
-        const uint16_t expectedProducer = haveSnapshot ?
+        const uint32_t expectedProducer = haveSnapshot ?
             qit->expectedProducer : e.producer;
         const bool expectedProducerValid = haveSnapshot ?
             qit->expectedProducerValid : e.producerValid;
@@ -111,9 +111,9 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
             }
             if (producerTags && !e.producerTrusted && e.ctr == MAXCONF) {
                 e.producerTrusted = true;
-                DPRINTF(EgDiffProducer, "[sn:%llu] producer trusted hash=%#x "
-                        "distance=%u after ctr=%u\n", seqNum, e.producer,
-                        e.distance, e.ctr);
+                DPRINTF(EgDiffProducer, "[sn:%llu] producer trusted PC=%#x "
+                        "hash=%#x distance=%u after ctr=%u\n", seqNum, pc,
+                        e.producer, e.distance, e.ctr);
             }
             if (e.u < MAXU)
                 ++e.u;
@@ -221,9 +221,11 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
                         "candidate-valid=%d\n", seqNum,
                         q.expectedProducerTrusted, base.producerValid);
                 DPRINTF(EgDiffProducer, "[sn:%llu] reject immediate producer "
-                        "base sn=%llu pc=%#x hash=%#x expected=%#x/%d\n",
-                        seqNum, base.seqNum, base.pc, base.producer,
-                        q.expectedProducer, q.expectedProducerValid);
+                        "target_pc=%#x base sn=%llu pc=%#x hash=%#x "
+                        "expected=%#x/%d base_ready=%d\n",
+                        seqNum, pc, base.seqNum, base.pc, base.producer,
+                        q.expectedProducer, q.expectedProducerValid,
+                        base.avail || base.vp || base.pending);
             }
             // `pending` means the base has completed and its value is known,
             // but its deferred publication is still in flight.  The value is

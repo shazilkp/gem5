@@ -35,7 +35,7 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 
 echo "== run =="
 EGDIFF_TYPE=egdiff EGDIFF_ON=1 \
-timeout 1800 "$GEM5" -d "$WORK" --debug-flags=LVP,EgDiff \
+timeout 1800 "$GEM5" -d "$WORK" --debug-flags=LVP,EgDiff,EgDiffProducer \
     --debug-file="$WORK/simout" \
     configs/example/egdiff.py --cpu-type=O3CPU --caches \
     --cmd="$BIN" > "$WORK/stdout" 2>&1
