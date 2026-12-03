@@ -201,6 +201,8 @@ class LoadValuePredictionUnit : public SimObject
         statistics::Scalar egdiffDeferredPredictions;
         statistics::Scalar egdiffDeferredIgnored;
         statistics::Scalar egdiffNVQBases;
+        statistics::Scalar egdiffProducerRejects;
+        statistics::Scalar egdiffProducerPolls;
         statistics::Scalar egdiffWakeCleared;
         statistics::Scalar egdiffLastMispSuppressed;
         statistics::Scalar egdiffSquashed; 

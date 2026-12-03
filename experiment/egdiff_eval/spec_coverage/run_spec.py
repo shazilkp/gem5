@@ -61,6 +61,12 @@ def stat(stats_text, name):
     return int(m.group(1)) if m else 0
 
 
+def stat_float(stats_text, name):
+    m = re.search(r"^" + re.escape(name) + r"\s+([0-9.eE+-]+)",
+                  stats_text, re.M)
+    return float(m.group(1)) if m else 0.0
+
+
 def run_one(bench, maxinsts, work):
     exe, opts, rundir_name = BENCHES[bench]
     rundir = os.path.join(SPEC, rundir_name, "run", "run_base_refrate_riscv.0000")
@@ -100,6 +106,9 @@ def run_one(bench, maxinsts, work):
     dispatched = stat(s, "egdiffDispatchedLoads")
     pred_spec = stat(s, "egdiffPredictions") + stat(s, "egdiffDeferredPredictions")
     nvq = stat(s, "egdiffNVQBases")
+    producer_rejects = stat(s, "egdiffProducerRejects")
+    producer_polls = stat(s, "egdiffProducerPolls")
+    ipc = stat_float(s, "system.cpu.ipc")
 
     return {
         "bench": bench,
@@ -113,6 +122,9 @@ def run_one(bench, maxinsts, work):
         "pred_spec": pred_spec,
         "coverage_spec": pred_spec / dispatched if dispatched else 0.0,
         "nvq_base": nvq,
+        "producer_rejects": producer_rejects,
+        "producer_polls": producer_polls,
+        "ipc": ipc,
         "secs": dt,
         "error": "",
     }
@@ -152,7 +164,8 @@ def main():
     csv_path = os.path.join(args.work, "spec_f2.csv")
     fields = ["bench", "committed_loads", "pred_committed", "incorrect",
               "coverage", "accuracy", "dispatched", "pred_spec",
-              "coverage_spec", "nvq_base", "secs", "error"]
+              "coverage_spec", "nvq_base", "producer_rejects",
+              "producer_polls", "ipc", "secs", "error"]
     with open(csv_path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
@@ -161,17 +174,19 @@ def main():
 
     good = [r for r in rows if not r.get("error") and r.get("dispatched")]
     print()
-    print(f"{'bench':<18} {'coverage':>9} {'accuracy':>9} "
+    print(f"{'bench':<18} {'coverage':>9} {'accuracy':>9} {'IPC':>9} "
           f"{'spec-cov':>9}  (coverage/accuracy at commit; spec-cov is the "
           f"dispatch-time diagnostic)")
     for r in good:
         print(f"{r['bench']:<18} {100*r['coverage']:>8.2f}% "
-              f"{100*r['accuracy']:>8.2f}% {100*r['coverage_spec']:>8.2f}%")
+              f"{100*r['accuracy']:>8.2f}% {r['ipc']:>9.4f} "
+              f"{100*r['coverage_spec']:>8.2f}%")
     if good:
         n = len(good)
         print(f"{'mean':<18} "
               f"{100*sum(r['coverage'] for r in good)/n:>8.2f}% "
               f"{100*sum(r['accuracy'] for r in good)/n:>8.2f}% "
+              f"{sum(r['ipc'] for r in good)/n:>9.4f} "
               f"{100*sum(r['coverage_spec'] for r in good)/n:>8.2f}%")
     print(f"\nCSV: {csv_path}")
 

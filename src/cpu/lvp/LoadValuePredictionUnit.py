@@ -85,6 +85,9 @@ class LoadValuePredictionUnit(SimObject):
         "prediction text describes only the speculative queue; disable this "
         "for strict paper-fidelity experiments."
     )
+    egdiffProducerTags = Param.Bool(
+        True, "Validate compact producer-PC identity for EgDiff bases"
+    )
 
     egdiffLatency = Param.Unsigned(
         0,

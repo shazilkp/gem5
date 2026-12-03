@@ -35,7 +35,7 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 
 echo "== run =="
 EGDIFF_TYPE=egdiff EGDIFF_ON=1 \
-timeout 1800 "$GEM5" -d "$WORK" --debug-flags=LVP,EgDiff \
+timeout 1800 "$GEM5" -d "$WORK" --debug-flags=LVP,EgDiff,EgDiffProducer \
     --debug-file="$WORK/simout" \
     configs/example/egdiff.py --cpu-type=O3CPU --caches \
     --cmd="$BIN" > "$WORK/stdout" 2>&1
@@ -74,10 +74,20 @@ if grep -aqE "deferred wakeup -> publish .* \(d=2[,)]" "$TR"; then
 else
     bad "phase A: no deferred wakeup delivered at d=2"
 fi
+if grep -aqE "accept deferred producer base_hash=.* expected=.* d=2" "$TR"; then
+    ok "phase A: deferred base producer matched the trusted identity"
+else
+    bad "phase A: deferred producer identity was not accepted"
+fi
 if grep -aqE "deferred wakeup -> publish .* \(d=22[,)]" "$TR"; then
     ok "phase C: normal/deferred value delivered at d=22"
 else
     bad "phase C: no value delivered at d=22"
+fi
+if grep -aqE "accept producer hash=.* expected=.* d=22 route=specgvq" "$TR"; then
+    ok "phase C: immediate base producer matched the trusted identity"
+else
+    bad "phase C: immediate producer identity was not accepted"
 fi
 if grep -aq "deferred wakeup ignored" "$TR"; then
     ok "phase B: early-completion wakeup ignored"

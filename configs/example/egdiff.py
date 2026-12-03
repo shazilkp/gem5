@@ -38,6 +38,8 @@ COLD_ALLOC = os.environ.get("EGDIFF_COLD_ALLOC", "0") not in (
 LATENCY = int(os.environ.get("EGDIFF_LATENCY", "0"))
 DEFERRED_LATENCY = int(os.environ.get("EGDIFF_DEFERRED_LATENCY", "0"))
 NVQ_BASE = os.environ.get("EGDIFF_NVQ_BASE", "1") not in ("0", "false", "no")
+PRODUCER_TAGS = os.environ.get("EGDIFF_PRODUCER_TAGS", "1") not in (
+    "0", "false", "no")
 
 _real_config_cache = CacheConfig.config_cache
 
@@ -112,12 +114,14 @@ def _egdiff_config_cache(options, system):
         lvp.egdiffLatency = LATENCY
         lvp.egdiffDeferredLatency = DEFERRED_LATENCY
         lvp.egdiffNvqBase = NVQ_BASE
+        lvp.egdiffProducerTags = PRODUCER_TAGS
 
         print(
             "[egdiff] cpu %d: type=%s enabled=%s entries=%d seed=%d "
-            "coldAlloc=%s latency=%d deferredLatency=%d nvqBase=%s"
+            "coldAlloc=%s latency=%d deferredLatency=%d nvqBase=%s "
+            "producerTags=%s"
             % (cpu.cpu_id, PRED_TYPE, PRED_ON, TABLE, SEED, COLD_ALLOC,
-               LATENCY, DEFERRED_LATENCY, NVQ_BASE)
+               LATENCY, DEFERRED_LATENCY, NVQ_BASE, PRODUCER_TAGS)
         )
 
 
