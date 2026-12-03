@@ -21,5 +21,6 @@ if env['CONF']['BUILD_ISA']:
     DebugFlag('CVU')
     DebugFlag('LVP')
     DebugFlag('EgDiff')
+    DebugFlag('EgDiffProducer')
 
     CompoundFlag('LVPAll', ['LCT', 'LVPT', 'CVU', 'LVP', 'EgDiff'])
