@@ -9,7 +9,7 @@
  * can be exercised in isolation.  It is owned by LoadValuePredictionUnit.
  *
  * Hardware modelled (Sections III-A .. III-D, Table I, Algorithm 1):
- *   - 4K-entry, 88-bit Prediction Table:
+ *   - 4K-entry Prediction Table (88-bit EgDiff fields plus producer metadata):
  *        14b tag | 2b u | 3b FPC ctr | 64b diff | 5b distance
  *   - 3-bit Forward Probabilistic Counter with probability vector
  *        {1, 1/4, 1/4, 1/8, 1/8, 1/8, 1/8}
@@ -41,7 +41,7 @@ namespace gem5
 namespace lvp
 {
 
-/** One 88-bit Prediction Table entry. */
+/** One Prediction Table entry, extended with producer identity metadata. */
 struct EgDiffTableEntry
 {
     uint16_t tag = 0;      // 14-bit PC tag (orthogonal hash)
@@ -49,19 +49,27 @@ struct EgDiffTableEntry
     uint8_t ctr = 0;       // 3-bit FPC (0..7)
     uint64_t diff = 0;     // 64-bit modular stride
     uint8_t distance = 32; // 5-bit relative load distance (1..32)
+    uint16_t producer = 0; // compact hash of expected base-load PC
+    bool producerValid = false; // candidate identity has been observed
+    bool producerTrusted = false; // candidate confirmed at MAXCONF
 };
 
-/** One in-flight Speculative GVQ entry (141 bits in hardware). */
+/** One in-flight Speculative GVQ entry, including producer identity. */
 struct EgDiffSpecEntry
 {
     uint64_t seqNum = 0;    // ROB / LSQ sequence number
     Addr pc = 0;            // PC of the load
+    uint16_t producer = 0;  // compact hash of this load's PC
+    bool producerValid = false;
     uint64_t value = 0;     // 64-bit value (prediction or actual)
     uint8_t distance = 0;   // 5-bit distance used for this prediction
     uint64_t diff = 0;      // 64-bit diff used for this prediction
     bool vp = false;        // a valid prediction has been written
     bool pending = false;   // predicted value not yet published to the PRF
     bool snapshot = false;  // distance/diff captured at dispatch (tag match)
+    uint16_t expectedProducer = 0;
+    bool expectedProducerValid = false;
+    bool expectedProducerTrusted = false;
     bool misp = false;      // verification detected a mismatch
     bool avail = false;     // the actual load has completed in the LQ
     uint64_t wakeSeqNum = 0;// 0 = unbound; else seqNum of deferred dependent
@@ -75,6 +83,7 @@ struct EgDiffCommitResult
     bool allocated = false;
     bool polled = false;      // Algorithm 1 mismatch branch taken
     bool strideMatched = false;
+    bool producerMismatch = false;
     bool fpcIncremented = false;
     bool tickDecayed = false;
     uint8_t oldDistance = 0;
@@ -93,10 +102,12 @@ struct EgDiffPredictResult
     bool nvqBase = false;     // base came from the committed NVQ (curIdx < d)
     bool allocated = false;   // a new speculative-queue slot was allocated
     bool suppressed = false;  // would predict, but lastMisp is active
+    bool producerMismatch = false;
     uint64_t value = 0;
     uint8_t distance = 0;
     uint64_t baseVal = 0;     // value of the slot used as the base
     Addr basePc = 0;          // PC of that slot (0 when it came from the NVQ)
+    uint16_t baseProducerHash = 0;
 };
 
 /** Result of a load-completion / verification event. */
@@ -105,6 +116,7 @@ struct EgDiffCompleteResult
     bool ok = true;             // false => value misprediction, caller squashes
     bool verified = false;      // a forward-looking prediction was checked
     bool wakeIgnored = false;   // dependent had already completed (Avail == 1)
+    bool producerRejected = false;
     uint64_t wakeIgnoredSeq = 0;// seqNum of that dependent (for tracing)
     EgDiffSpecEntry *wakeTarget = nullptr;  // dependent to wake (deferred)
     EgDiffPredictResult wake;   // value to forward to that dependent
@@ -120,7 +132,8 @@ class EgDiffPredictor
     static constexpr uint64_t LAST_MISP_WINDOW = 1024;
 
     EgDiffPredictor(unsigned tableEntries, unsigned seed,
-                    bool coldDeterministicAlloc, bool nvqBaseAllowed = true);
+                    bool coldDeterministicAlloc, bool nvqBaseAllowed = true,
+                    bool producerTags = true);
 
     /**
      * 12-bit direct index hash.
@@ -145,6 +158,15 @@ class EgDiffPredictor
         return ((pc >> 1) ^ (pc >> 17) ^ (pc >> 29)) & 0x3FFFu;
     }
 
+    /** Compact producer identity; collisions remain possible by design. */
+    static uint16_t producerHash(Addr pc)
+    {
+        uint64_t x = pc >> 1;
+        x ^= x >> 16;
+        x ^= x >> 32;
+        return static_cast<uint16_t>(x);
+    }
+
     // ---- Layer 1: commit-stage engine --------------------------------
     /**
      * Train the predictor at commit.  Runs the TICK decay, Algorithm 1 and
@@ -158,6 +180,8 @@ class EgDiffPredictor
         return table[indexHash(pc)];
     }
     const std::array<uint64_t, ORDER_N> &getNVQ() const { return nvq; }
+    const std::array<uint16_t, ORDER_N> &getNVQProducers() const
+    { return nvqProducers; }
 
     // ---- Layer 2: speculative queue / prediction ---------------------
     /**
@@ -220,6 +244,8 @@ class EgDiffPredictor
 
     std::vector<EgDiffTableEntry> table;
     std::array<uint64_t, ORDER_N> nvq{};
+    std::array<uint16_t, ORDER_N> nvqProducers{};
+    std::array<bool, ORDER_N> nvqProducerValid{};
     std::deque<EgDiffSpecEntry> specGVQ;
 
     uint32_t tickCounter = 0;
@@ -229,6 +255,7 @@ class EgDiffPredictor
 
     const bool coldDeterministicAlloc;
     const bool nvqBaseAllowed;
+    const bool producerTags;
     std::mt19937_64 rng;
     std::uniform_real_distribution<double> dist{0.0, 1.0};
 };

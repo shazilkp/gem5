@@ -28,7 +28,8 @@ LoadValuePredictionUnit::LoadValuePredictionUnit(const Params &p)
     if (predictorType == "egdiff") {
         egdiffPredictor = std::make_unique<EgDiffPredictor>(
             p.egdiffTableEntries, p.egdiffSeed,
-            p.egdiffColdDeterministicAlloc, p.egdiffNvqBase);
+            p.egdiffColdDeterministicAlloc, p.egdiffNvqBase,
+            p.egdiffProducerTags);
         if (egdiffLatency > 16) {
             fatal("egdiffLatency=%u exceeds the supported modelling range "
                   "(0..16 cycles)", egdiffLatency);
@@ -92,6 +93,10 @@ LoadValuePredictionUnit::LVPStats::LVPStats(LoadValuePredictionUnit *lvpu)
                "EgDiff: deferred wakeups discarded (dependent already done)"),
       ADD_STAT(egdiffNVQBases, statistics::units::Count::get(),
                "EgDiff: predictions whose base came from the committed NVQ"),
+      ADD_STAT(egdiffProducerRejects, statistics::units::Count::get(),
+               "EgDiff: prediction attempts rejected by producer validation"),
+      ADD_STAT(egdiffProducerPolls, statistics::units::Count::get(),
+               "EgDiff: distance polls caused by producer mismatch"),
       ADD_STAT(egdiffWakeCleared, statistics::units::Count::get(),
                "EgDiff: Wake bindings cleared because the target was squashed"),
       ADD_STAT(egdiffLastMispSuppressed, statistics::units::Count::get(),
@@ -277,6 +282,8 @@ LoadValuePredictionUnit::commitLoad(uint64_t seqNum, Addr instPC,
 
     const EgDiffCommitResult r =
         egdiffPredictor->commitLoad(instPC, seqNum, actualVal);
+    if (r.producerMismatch && r.polled)
+        ++stats.egdiffProducerPolls;
 
     ++stats.egdiffCommits;
     if (r.allocated)
@@ -319,6 +326,9 @@ LoadValuePredictionUnit::dispatchLoad(uint64_t seqNum, Addr instPC,
     if (r.suppressed)
         ++stats.egdiffLastMispSuppressed;
 
+    if (r.producerMismatch)
+        ++stats.egdiffProducerRejects;
+
     if (r.allocated)
         ++stats.egdiffDispatchedLoads;
 
@@ -327,9 +337,10 @@ LoadValuePredictionUnit::dispatchLoad(uint64_t seqNum, Addr instPC,
         if (r.nvqBase)
             ++stats.egdiffNVQBases;
         DPRINTF(EgDiff, "[sn:%llu] dispatch PC %#x predicts %#x "
-                "(d=%u, base=%s, base_pc=%#x, base_val=%#x)\n",
+                "(d=%u, base=%s, base_pc=%#x, base_hash=%#x, base_val=%#x)\n",
                 seqNum, instPC, r.value, r.distance,
-                r.nvqBase ? "nvq" : "specgvq", r.basePc, r.baseVal);
+                r.nvqBase ? "nvq" : "specgvq", r.basePc,
+                r.baseProducerHash, r.baseVal);
     } else if (r.deferred) {
         ++stats.egdiffDeferredBindings;
         DPRINTF(EgDiff, "[sn:%llu] dispatch PC %#x deferred (d=%u)\n",
@@ -352,6 +363,9 @@ LoadValuePredictionUnit::completeLoad(uint64_t seqNum, RegVal actualVal,
 
     const EgDiffCompleteResult r = egdiffPredictor->completeLoad(seqNum,
                                                                  actualVal);
+
+    if (r.producerRejected)
+        ++stats.egdiffProducerRejects;
 
     if (r.verified) {
         if (!r.ok) {

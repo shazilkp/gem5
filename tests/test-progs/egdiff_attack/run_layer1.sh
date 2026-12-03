@@ -76,11 +76,15 @@ check "stride match at d=2 with diff=40" "stride=1 .*d 2->2 diff 0x28->0x28"
 # (5) FPC reaches MAXCONF and usefulness reaches MAXU.
 check "confidence counter saturates (ctr=7)" "ctr=7"
 check "usefulness counter saturates (u=3)"   "u=3"
+check "producer trust is acquired only at saturated confidence" \
+      "producer trusted hash=.*distance=2 after ctr=7"
 
 # (6) One later mismatch resets confidence, polls 2 -> 1, wraps 1 -> 32,
 #     and re-locks onto the new stride 99 (0x63) at d = 2.
 check "reset: ctr/u cleared on stride change" "poll=1 .*ctr=0 u=0"
 check "reset: distance polls 2->1" "poll=1 .*d 2->1"
+check "distance poll invalidates trusted producer before relearning" \
+      "train producer poll .*new_d=1 .*trusted=0 ctr=0"
 check "wrap: distance wraps 1->32" "poll=1 .*d 1->32"
 check "re-lock: new stride 99 (0x63) latched at d=2" "d 3->2 diff [0-9a-fx]+->0x63"
 

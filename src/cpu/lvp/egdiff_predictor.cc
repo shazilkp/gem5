@@ -9,6 +9,7 @@
 #include "base/logging.hh"
 #include "base/trace.hh"
 #include "debug/EgDiff.hh"
+#include "debug/EgDiffProducer.hh"
 
 namespace gem5
 {
@@ -17,9 +18,10 @@ namespace lvp
 
 EgDiffPredictor::EgDiffPredictor(unsigned tableEntries, unsigned seed,
                                  bool coldDeterministicAlloc,
-                                 bool nvqBaseAllowed)
+                                 bool nvqBaseAllowed, bool producerTags)
     : coldDeterministicAlloc(coldDeterministicAlloc),
       nvqBaseAllowed(nvqBaseAllowed),
+      producerTags(producerTags),
       rng(seed)
 {
     fatal_if(tableEntries == 0 || (tableEntries & (tableEntries - 1)) != 0,
@@ -62,13 +64,21 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
 
         const uint8_t d = haveSnapshot ? qit->distance : e.distance;
         const uint64_t delta_p = haveSnapshot ? qit->diff : e.diff;
+        const uint16_t expectedProducer = haveSnapshot ?
+            qit->expectedProducer : e.producer;
+        const bool expectedProducerValid = haveSnapshot ?
+            qit->expectedProducerValid : e.producerValid;
         const uint64_t nvq_d = nvq[d - 1];
         const uint64_t delta_a = actualVal - nvq_d;
+        const bool producerMatches = !producerTags ||
+            (expectedProducerValid && nvqProducerValid[d - 1] &&
+             expectedProducer == nvqProducers[d - 1]);
+        r.producerMismatch = !producerMatches;
 
         r.oldDistance = d;
         r.oldDiff = delta_p;
 
-        if (delta_a != delta_p) {
+        if (delta_a != delta_p || !producerMatches) {
             // ------- mismatch: reset confidence, poll distance -------
             e.ctr = 0;
             e.u = 0;
@@ -81,6 +91,16 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
                 e.distance = ORDER_N;
                 e.diff = actualVal - nvq[ORDER_N - 1];
             }
+            e.producer = nvqProducers[e.distance - 1];
+            e.producerValid = nvqProducerValid[e.distance - 1];
+            e.producerTrusted = false;
+            DPRINTF(EgDiffProducer, "[sn:%llu] train producer poll PC=%#x old_d=%u "
+                    "expected=%#x/%d observed=%#x/%d new_d=%u new=%#x/%d "
+                    "trusted=%d ctr=%u\n",
+                    seqNum, pc, d, expectedProducer, expectedProducerValid,
+                    nvqProducers[d - 1], nvqProducerValid[d - 1],
+                    e.distance, e.producer, e.producerValid,
+                    e.producerTrusted, e.ctr);
         } else {
             // ------- match: FPC confidence + usefulness -------
             r.strideMatched = true;
@@ -88,6 +108,12 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
             if (e.ctr < MAXCONF && forwardProb(e.ctr)) {
                 ++e.ctr;
                 r.fpcIncremented = true;
+            }
+            if (producerTags && !e.producerTrusted && e.ctr == MAXCONF) {
+                e.producerTrusted = true;
+                DPRINTF(EgDiffProducer, "[sn:%llu] producer trusted hash=%#x "
+                        "distance=%u after ctr=%u\n", seqNum, e.producer,
+                        e.distance, e.ctr);
             }
             if (e.u < MAXU)
                 ++e.u;
@@ -107,6 +133,9 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
             e.ctr = 0;
             e.distance = ORDER_N;
             e.diff = actualVal - nvq[ORDER_N - 1];
+            e.producer = nvqProducers[ORDER_N - 1];
+            e.producerValid = nvqProducerValid[ORDER_N - 1];
+            e.producerTrusted = false;
 
             r.allocated = true;
             r.newDistance = e.distance;
@@ -118,9 +147,14 @@ EgDiffPredictor::commitLoad(Addr pc, uint64_t seqNum, RegVal actualVal)
 
     // ---- Propagate committed value into the NVQ (FIFO) ----
     // nvq[0] is NVQ[1] (most recent), matching the 1-based paper indexing.
-    for (unsigned i = ORDER_N - 1; i > 0; --i)
+    for (unsigned i = ORDER_N - 1; i > 0; --i) {
         nvq[i] = nvq[i - 1];
+        nvqProducers[i] = nvqProducers[i - 1];
+        nvqProducerValid[i] = nvqProducerValid[i - 1];
+    }
     nvq[0] = actualVal;
+    nvqProducers[0] = producerHash(pc);
+    nvqProducerValid[0] = true;
 
     return r;
 }
@@ -149,6 +183,8 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
     EgDiffSpecEntry q;
     q.seqNum = seqNum;
     q.pc = pc;
+    q.producer = producerHash(pc);
+    q.producerValid = true;
     q.inst = inst;
 
     const size_t curIdx = specGVQ.size();
@@ -166,6 +202,9 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
         q.distance = e.distance;
         q.diff = e.diff;
         q.snapshot = true;
+        q.expectedProducer = e.producer;
+        q.expectedProducerValid = e.producerValid;
+        q.expectedProducerTrusted = e.producerTrusted;
 
         const uint8_t d = q.distance;
 
@@ -175,16 +214,29 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
         if (curIdx >= d) {
             // Base load still in flight in the speculative queue.
             const EgDiffSpecEntry &base = specGVQ[curIdx - d];
+            if (producerTags && (!q.expectedProducerTrusted || !base.producerValid ||
+                q.expectedProducer != base.producer)) {
+                res.producerMismatch = true;
+                DPRINTF(EgDiffProducer, "[sn:%llu] producer check expected trusted=%d "
+                        "candidate-valid=%d\n", seqNum,
+                        q.expectedProducerTrusted, base.producerValid);
+                DPRINTF(EgDiffProducer, "[sn:%llu] reject immediate producer "
+                        "base sn=%llu pc=%#x hash=%#x expected=%#x/%d\n",
+                        seqNum, base.seqNum, base.pc, base.producer,
+                        q.expectedProducer, q.expectedProducerValid);
+            }
             // `pending` means the base has completed and its value is known,
             // but its deferred publication is still in flight.  The value is
             // valid to use as a base (and matches the behaviour before the
             // deferred publish was split into a separate stage).
-            if (base.avail || base.vp || base.pending) {
+            if (!res.producerMismatch &&
+                (base.avail || base.vp || base.pending)) {
                 haveBase = true;
                 baseVal = base.value;
                 res.baseVal = base.value;
                 res.basePc = base.pc;
-            } else {
+                res.baseProducerHash = base.producer;
+            } else if (!res.producerMismatch) {
                 // Bind a deferred wakeup (one-to-one, Section III-C).
                 EgDiffSpecEntry &mutableBase = specGVQ[curIdx - d];
                 if (mutableBase.wakeSeqNum == 0) {
@@ -197,10 +249,22 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
             // This is the model's Rule C extension.  The paper's prediction
             // text only describes the speculative queue, so strict-fidelity
             // experiments disable this path.
-            haveBase = true;
             baseVal = nvq[d - curIdx - 1];
-            res.nvqBase = true;
-            res.baseVal = baseVal;
+            const size_t baseIdx = d - curIdx - 1;
+            if (producerTags && (!q.expectedProducerTrusted ||
+                !nvqProducerValid[baseIdx] ||
+                q.expectedProducer != nvqProducers[baseIdx])) {
+                res.producerMismatch = true;
+                DPRINTF(EgDiffProducer, "[sn:%llu] reject NVQ producer hash=%#x "
+                        "expected=%#x/%d d=%u\n", seqNum,
+                        nvqProducers[baseIdx], q.expectedProducer,
+                        q.expectedProducerValid, d);
+            } else {
+                res.nvqBase = true;
+                res.baseVal = baseVal;
+                res.baseProducerHash = nvqProducers[baseIdx];
+                haveBase = true;
+            }
         }
 
         if (haveBase) {
@@ -209,6 +273,11 @@ EgDiffPredictor::dispatchLoad(Addr pc, uint64_t seqNum, void *inst)
             q.vp = true;
             res.valid = true;
             res.value = predVal;
+            if (producerTags)
+                DPRINTF(EgDiffProducer, "[sn:%llu] accept producer hash=%#x "
+                        "expected=%#x d=%u route=%s\n", seqNum,
+                        res.baseProducerHash, q.expectedProducer, d,
+                        res.nvqBase ? "nvq" : "specgvq");
         }
         res.distance = d;
     }
@@ -286,18 +355,32 @@ EgDiffPredictor::completeLoad(uint64_t seqNum, RegVal actualVal)
                 res.wakeIgnored = true;
                 res.wakeIgnoredSeq = dep.seqNum;
             } else if (res.ok && !predictionSuppressed()) {
-                const uint64_t predVal = actualVal + dep.diff;
-                // The value exists but is not visible yet.  `vp` is set by
-                // publishDeferred() when the microarchitecture actually
-                // writes it into the destination register.
-                dep.value = predVal;
-                dep.pending = true;
-                res.wakeTarget = &dep;
-                res.wake.valid = true;
-                res.wake.value = predVal;
-                res.wake.distance = dep.distance;
-                res.wake.baseVal = actualVal;
-                res.wake.basePc = q.pc;
+                if (producerTags && (!dep.expectedProducerTrusted ||
+                    !q.producerValid || dep.expectedProducer != q.producer)) {
+                    res.producerRejected = true;
+                    DPRINTF(EgDiffProducer, "[sn:%llu] reject deferred producer "
+                            "base sn=%llu pc=%#x hash=%#x expected=%#x/%d\n",
+                            dep.seqNum, q.seqNum, q.pc, q.producer,
+                            dep.expectedProducer, dep.expectedProducerValid);
+                } else {
+                    const uint64_t predVal = actualVal + dep.diff;
+                    if (producerTags)
+                        DPRINTF(EgDiffProducer, "[sn:%llu] accept deferred producer "
+                                "base_hash=%#x expected=%#x d=%u\n",
+                                dep.seqNum, q.producer,
+                                dep.expectedProducer, dep.distance);
+                    // The value exists but is not visible yet. `vp` is set by
+                    // publishDeferred() when the microarchitecture writes it.
+                    dep.value = predVal;
+                    dep.pending = true;
+                    res.wakeTarget = &dep;
+                    res.wake.valid = true;
+                    res.wake.value = predVal;
+                    res.wake.distance = dep.distance;
+                    res.wake.baseVal = actualVal;
+                    res.wake.basePc = q.pc;
+                    res.wake.baseProducerHash = q.producer;
+                }
             }
         }
         // Consume the binding regardless.
@@ -365,6 +448,8 @@ EgDiffPredictor::reset()
 {
     std::fill(table.begin(), table.end(), EgDiffTableEntry{});
     nvq.fill(0);
+    nvqProducers.fill(0);
+    nvqProducerValid.fill(false);
     specGVQ.clear();
     tickCounter = 0;
     suppressUntilCount = 0;
