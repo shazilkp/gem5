@@ -79,6 +79,7 @@ def run_one(bench, maxinsts, work):
 
     cmd = [GEM5, "-d", out, CONFIG,
            "--cpu-type=O3CPU", "--caches", "--l2cache",
+           "--mem-size=2GiB",
            f"--maxinsts={maxinsts}",
            f"--cmd={binary}", f"--options={' '.join(opts)}"]
 
