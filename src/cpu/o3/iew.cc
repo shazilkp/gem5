@@ -1219,7 +1219,12 @@ IEW::dispatchInsts(ThreadID tid)
                 // Data-prefetch-like loads have no destination and produce no
                 // architectural value; they must not allocate GVQ slots or
                 // shift the NVQ distances.
-                if (cpu->lvp->isEgDiff() && inst->numDestRegs() > 0) {
+                // EgDiff/LVP only handle single-dest integer loads. Multi-dest
+                // or non-integer loads (ARM FP/SIMD/CC) are unsafe to read/forward
+                // as a scalar RegVal and can cause wrong execution.
+                PhysRegIdPtr lvpDest = inst->numDestRegs() == 1 ? inst->renamedDestIdx(0) : nullptr;
+                const bool lvpScalarDest = lvpDest && lvpDest->is(IntRegClass);
+                if (cpu->lvp->isEgDiff() && lvpScalarDest) {
                     // EgDiff: every candidate load allocates a speculative
                     // GVQ slot; a value is forwarded only when the base load
                     // at the trained distance already has a value.
@@ -1271,8 +1276,8 @@ IEW::dispatchInsts(ThreadID tid)
                         if (inst->numDestRegs() > 0) {
                             PhysRegIdPtr destReg =
                                 inst->renamedDestIdx(0);
-                            if (destReg &&
-                                !destReg->is(InvalidRegClass)) {
+                            const bool scalarDest = destReg && destReg->is(IntRegClass);
+                            if (scalarDest) {
                                 cpu->setReg(destReg,
                                     result.predictedValue, tid);
                                 scoreboard->setReg(destReg);

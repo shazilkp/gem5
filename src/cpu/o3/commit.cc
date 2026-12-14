@@ -1034,21 +1034,23 @@ Commit::commitInsts()
                     // later writer of the same architectural register commits.
                     iewStage->lvpCancelPendingUpTo(head_inst->seqNum);
 
-                    if (head_inst->fault == NoFault) {
-                        ThreadID ltid = head_inst->threadNumber;
-                        RegVal committedVal = 0;
-                        if (head_inst->numDestRegs() > 0) {
-                            PhysRegIdPtr destReg =
-                                head_inst->renamedDestIdx(0);
-                            if (destReg && !destReg->is(InvalidRegClass))
-                                committedVal = cpu->getReg(destReg, ltid);
-                        }
+                    ThreadID ltid = head_inst->threadNumber;
+                    PhysRegIdPtr destReg = head_inst->numDestRegs() == 1 ?
+                        head_inst->renamedDestIdx(0) : nullptr;
+                    const bool scalarDest = destReg && destReg->is(IntRegClass);
+
+                    // Only loads that were eligible for EgDiff tracking at
+                    // dispatch may train/advance predictor state. Untracked
+                    // loads (multi-dest/FP/vec/CC/etc.) must not push NVQ or
+                    // mutate the table, or they skew global distances.
+                    if (scalarDest && head_inst->fault == NoFault) {
+                        RegVal committedVal = cpu->getReg(destReg, ltid);
                         cpu->lvp->commitLoad(head_inst->seqNum,
                                              head_inst->pcState().instAddr(),
                                              committedVal);
                     } else {
-                        // Faulting load: do not train the table, but still pop
-                        // its speculative GVQ slot so it cannot linger.
+                        // Untracked or faulting load: retire any speculative
+                        // slot if present, but do not train NVQ/table.
                         cpu->lvp->retireLoad(head_inst->seqNum);
                     }
                 }

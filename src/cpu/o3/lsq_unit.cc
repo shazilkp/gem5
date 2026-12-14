@@ -1208,11 +1208,16 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt)
         // Read the actual value from the physical register
         // (completeAcc has already written it)
         RegVal actualVal = 0;
-        if (inst->numDestRegs() > 0) {
-            PhysRegIdPtr destReg = inst->renamedDestIdx(0);
-            if (destReg && !destReg->is(InvalidRegClass)) {
-                actualVal = cpu->getReg(destReg, tid);
-            }
+        PhysRegIdPtr destReg = inst->numDestRegs() == 1 ? inst->renamedDestIdx(0) : nullptr;
+        // EgDiff/LVP only handle single-destination integer loads.
+        const bool lvpScalarDest = destReg && destReg->is(IntRegClass);
+        if (lvpScalarDest) {
+            actualVal = cpu->getReg(destReg, tid);
+        } else if (destReg && !destReg->is(InvalidRegClass)) {
+            DPRINTF(LVP, "[tid:%d] LVP skip non-scalar dest class %d: PC %#x [sn:%llu]\n",
+                    tid, (int)destReg->classValue(), instPC, inst->seqNum);
+            // Can't read non-scalar dest as RegVal; skip verification.
+            goto lvp_skip_verify;
         }
 
         RegVal predictedVal = inst->lvpPredictedVal();
@@ -1256,6 +1261,7 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt)
                 tid, instPC, loadAddr, lvptIdx);
         }
     }
+lvp_skip_verify:
 
     // Also update the LVPT for non-predicted loads (training)
     if (inst->isLoad() && !inst->lvpPredicted() &&
@@ -1268,16 +1274,14 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt)
 
         // Read actual value
         RegVal actualVal = 0;
-        if (inst->numDestRegs() > 0) {
-            PhysRegIdPtr destReg = inst->renamedDestIdx(0);
-            if (destReg && !destReg->is(InvalidRegClass)) {
-                actualVal = cpu->getReg(destReg, tid);
-            }
+        PhysRegIdPtr destReg = inst->numDestRegs() == 1 ? inst->renamedDestIdx(0) : nullptr;
+        const bool scalarDest = destReg && destReg->is(IntRegClass);
+        if (scalarDest) {
+            actualVal = cpu->getReg(destReg, tid);
+            // Use trainLoad to check against previously stored value
+            // and update LCT counter appropriately
+            cpu->lvp->trainLoad(tid, instPC, actualVal);
         }
-
-        // Use trainLoad to check against previously stored value
-        // and update LCT counter appropriately
-        cpu->lvp->trainLoad(tid, instPC, actualVal);
     }
     // ---- End LVP ----
 
@@ -1290,34 +1294,35 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt)
     // are updated only when the re-fetched load commits, which is what makes
     // the trained entry survive a misprediction.
     if (inst->isLoad() && inst->fault == NoFault &&
-        inst->numDestRegs() > 0 &&
+        inst->numDestRegs() == 1 &&
         cpu->lvp && cpu->lvp->isEnabled() && cpu->lvp->isEgDiff() &&
         !inst->lvpIsVerified()) {
 
-        inst->lvpSetVerified();
-
         ThreadID ltid = inst->threadNumber;
-        RegVal actualVal = 0;
-        if (inst->numDestRegs() > 0) {
-            PhysRegIdPtr destReg = inst->renamedDestIdx(0);
-            if (destReg && !destReg->is(InvalidRegClass))
-                actualVal = cpu->getReg(destReg, ltid);
-        }
+        PhysRegIdPtr destReg = inst->renamedDestIdx(0);
+        // EgDiff/LVP only handle single-destination integer loads.
+        const bool lvpScalarDest = destReg && destReg->is(IntRegClass);
+        if (lvpScalarDest) {
+            inst->lvpSetVerified();
+            RegVal actualVal = cpu->getReg(destReg, ltid);
 
-        void *wakeRaw = nullptr;
-        lvp::EgDiffPredictResult wakeRes;
-        bool ok = cpu->lvp->completeLoad(inst->seqNum, actualVal,
-                                         wakeRaw, wakeRes);
+            void *wakeRaw = nullptr;
+            lvp::EgDiffPredictResult wakeRes;
+            bool ok = cpu->lvp->completeLoad(inst->seqNum, actualVal,
+                                             wakeRaw, wakeRes);
 
-        if (!ok) {
-            DPRINTF(LVP, "[tid:%d] EgDiff MISMATCH: PC %s [sn:%llu] "
-                    "actual=%#x -> SQUASH\n", ltid, inst->pcState(),
-                    inst->seqNum, actualVal);
-            iewStage->squashDueToMemOrder(inst, ltid);
-        } else if (wakeRaw) {
-            iewStage->lvpWakeDeferred(static_cast<DynInst *>(wakeRaw),
-                                      wakeRes.value);
+            if (!ok) {
+                DPRINTF(LVP, "[tid:%d] EgDiff MISMATCH: PC %s [sn:%llu] "
+                        "actual=%#x -> SQUASH\n", ltid, inst->pcState(),
+                        inst->seqNum, actualVal);
+                iewStage->squashDueToMemOrder(inst, ltid);
+            } else if (wakeRaw) {
+                iewStage->lvpWakeDeferred(static_cast<DynInst *>(wakeRaw),
+                                          wakeRes.value);
+            }
         }
+        // Non-int single-dest loads are not EgDiff-tracked; skip without
+        // marking verified/calling completeLoad with a fake value.
     }
     // ---- End EgDiff ----
 
