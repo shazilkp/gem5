@@ -34,23 +34,35 @@ import sys
 import time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-GEM5 = os.environ.get("GEM5", os.path.join(REPO, "build", "RISCV", "gem5.opt"))
+ISA = os.environ.get("SPEC_ISA", "riscv").lower()
+ISA_DEFAULTS = {
+    "riscv":   {"gem5": os.path.join(REPO, "build", "RISCV", "gem5.opt"),
+                "bin_suffix": "riscv", "run_suffix": "riscv"},
+    "arm":     {"gem5": os.path.join(REPO, "build", "ARM", "gem5.opt"),
+                "bin_suffix": "arm64", "run_suffix": "arm"},
+    "aarch64": {"gem5": os.path.join(REPO, "build", "ARM", "gem5.opt"),
+                "bin_suffix": "arm64", "run_suffix": "arm"},
+}
+_isa = ISA_DEFAULTS.get(ISA, ISA_DEFAULTS["riscv"])
+GEM5 = os.environ.get("GEM5", _isa["gem5"])
 CONFIG = os.path.join(REPO, "configs", "example", "egdiff.py")
 SPEC = os.environ.get("SPEC", os.path.expanduser("~/cpu2017/benchspec/CPU"))
+BIN_SUFFIX = os.environ.get("SPEC_BIN_SUFFIX", _isa["bin_suffix"])
+RUN_SUFFIX = os.environ.get("SPEC_RUN_SUFFIX", _isa["run_suffix"])
 
-# bench: (binary under exe/, argv options, run dir suffix)
+# bench: (binary stem under exe/, argv options, bench dir name)
 BENCHES = {
-    "505.mcf":         ("mcf_r_base.riscv",         ["inp.in"], "505.mcf_r"),
-    "519.lbm":         ("lbm_r_base.riscv",         ["3000", "reference.dat", "0", "0",
-                                                     "100_100_130_ldc.of"], "519.lbm_r"),
-    "531.deepsjeng":   ("deepsjeng_r_base.riscv",   ["ref.txt"], "531.deepsjeng_r"),
-    "544.nab":         ("nab_r_base.riscv",         ["1am0", "1122214447", "122"], "544.nab_r"),
-    "548.exchange2":   ("exchange2_r_base.riscv",   ["6"], "548.exchange2_r"),
-    "557.xz":          ("xz_r_base.riscv",          ["input.combined.xz", "250",
-                                                     "a841f68f38572a49d86226b7ff5baeb31bd19dc637a922a972b2e6d1257a890f6a544ecab967c313e370478c74f760eb229d4eef8a8d2836d233d3e9dd1430bf",
-                                                     "40401484", "41217675", "7"], "557.xz_r"),
-    "503.bwaves":      ("bwaves_r_base.riscv",      ["bwaves_4"], "503.bwaves_r"),
-    "510.parest":      ("parest_r_base.riscv",      ["ref.prm"], "510.parest_r"),
+    "505.mcf":         ("mcf_r_base",         ["inp.in"], "505.mcf_r"),
+    "519.lbm":         ("lbm_r_base",         ["3000", "reference.dat", "0", "0",
+                                               "100_100_130_ldc.of"], "519.lbm_r"),
+    "531.deepsjeng":   ("deepsjeng_r_base",   ["ref.txt"], "531.deepsjeng_r"),
+    "544.nab":         ("nab_r_base",         ["1am0", "1122214447", "122"], "544.nab_r"),
+    "548.exchange2":   ("exchange2_r_base",   ["6"], "548.exchange2_r"),
+    "557.xz":          ("xz_r_base",          ["input.combined.xz", "250",
+                                               "a841f68f38572a49d86226b7ff5baeb31bd19dc637a922a972b2e6d1257a890f6a544ecab967c313e370478c74f760eb229d4eef8a8d2836d233d3e9dd1430bf",
+                                               "40401484", "41217675", "7"], "557.xz_r"),
+    "503.bwaves":      ("bwaves_r_base",      ["bwaves_4"], "503.bwaves_r"),
+    "510.parest":      ("parest_r_base",      ["ref.prm"], "510.parest_r"),
 }
 
 STAT = r"^system\.cpu\.loadValuePredictor\.{name}\s+([0-9]+)"
@@ -68,14 +80,16 @@ def stat_float(stats_text, name):
 
 
 def run_one(bench, maxinsts, work):
-    exe, opts, rundir_name = BENCHES[bench]
-    rundir = os.path.join(SPEC, rundir_name, "run", "run_base_refrate_riscv.0000")
+    exe_stem, opts, rundir_name = BENCHES[bench]
+    run_dir = os.environ.get("SPEC_RUN_DIR") or f"run_base_refrate_{RUN_SUFFIX}.0000"
+    rundir = os.path.join(SPEC, rundir_name, "run", run_dir)
+    exe = f"{exe_stem}.{BIN_SUFFIX}"
     binary = os.path.join(SPEC, rundir_name, "exe", exe)
     out = os.path.join(work, bench)
     os.makedirs(out, exist_ok=True)
 
     if not os.path.isdir(rundir) or not os.path.isfile(binary):
-        return {"bench": bench, "error": "missing run dir or binary"}
+        return {"bench": bench, "error": f"missing run dir or binary (run={rundir} bin={binary})"}
 
     cmd = [GEM5, "-d", out, CONFIG,
            "--cpu-type=O3CPU", "--caches", "--l2cache",
@@ -143,10 +157,28 @@ def main():
     ap.add_argument("--benches",
                     default="505.mcf,544.nab,548.exchange2,510.parest")
     ap.add_argument("--work", default="/tmp/opencode/spec_f2")
+    ap.add_argument("--isa", default=os.environ.get("SPEC_ISA", "riscv"),
+                    help="Target ISA selector: riscv or arm (uses default gem5/bin/run suffixes)")
+    ap.add_argument("--run-dir", default=os.environ.get("SPEC_RUN_DIR", ""),
+                    help="Override SPEC run directory name (default: run_base_refrate_<suffix>.0000)")
+    ap.add_argument("--bin-suffix", default=os.environ.get("SPEC_BIN_SUFFIX", ""),
+                    help="Override exe suffix (default: riscv or arm64)")
     args = ap.parse_args()
+
+    global ISA, GEM5, BIN_SUFFIX, RUN_SUFFIX
+    ISA = args.isa.lower()
+    isa_def = ISA_DEFAULTS.get(ISA, ISA_DEFAULTS["riscv"])
+    # Re-resolve GEM5 only when user didn't explicitly pin GEM5 env.
+    if "GEM5" not in os.environ:
+        GEM5 = isa_def["gem5"]
+    BIN_SUFFIX = args.bin_suffix or isa_def["bin_suffix"]
+    RUN_SUFFIX = args.run_suffix or isa_def["run_suffix"]
+    if args.run_dir:
+        os.environ["SPEC_RUN_DIR"] = args.run_dir
 
     benches = [b.strip() for b in args.benches.split(",") if b.strip()]
     os.makedirs(args.work, exist_ok=True)
+    print(f"[config] ISA={ISA} GEM5={GEM5} SPEC={SPEC} bin_suffix={BIN_SUFFIX} run_dir={os.environ.get('SPEC_RUN_DIR') or f'run_base_refrate_{RUN_SUFFIX}.0000'}", flush=True)
 
     rows = []
     for b in benches:
